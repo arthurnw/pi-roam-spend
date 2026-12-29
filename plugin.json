@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "anw.spend",
+	"version": "0.1.0",
+	"title": "Spend",
+	"description": "Total and windowed (7d / 30d / all-time) usage cost across Pi Roam, broken down by provider, model, and workspace/coordinator.",
+	"icon": "monitoring",
+	"requires": []
+}
