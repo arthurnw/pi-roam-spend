@@ -6,8 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import {
 	aggregateWindow,
+	isWorkspaceArchived,
 	localDateKey,
 	parseWorkerDatabase,
+	readServerMetadata,
 	resolveProviderName,
 	resolveWorkspaceGroup,
 	type ServerMetadata,
@@ -330,6 +332,116 @@ describe("Spend aggregation & window filtering", () => {
 		assert.equal(group.kind, "coordinator");
 	});
 
+	it("keeps archived child sessions in coordinator rollups and Pi-wide totals", () => {
+		const base = makeMetadata();
+		const workspaces = new Map(base.workspaces);
+		workspaces.set("sess-coord-archived-1", {
+			workspace: "sess-coord-archived-1",
+			kind: "pi.sessions.session",
+			name: "Archived thread (flag)",
+			parent: "coord-1",
+			pathText: "root/proj-1/coord-1/sess-coord-archived-1/",
+			archived: 1,
+			archivedAt: nowMs - 10_000,
+		});
+		workspaces.set("sess-coord-archived-2", {
+			workspace: "sess-coord-archived-2",
+			kind: "pi.sessions.session",
+			name: "Archived thread (archivedAt only, empty pathText)",
+			parent: "coord-1",
+			pathText: "",
+			archived: 0,
+			archivedAt: nowMs - 5_000,
+		});
+		workspaces.set("sess-standalone-archived", {
+			workspace: "sess-standalone-archived",
+			kind: "pi.sessions.session",
+			name: "Old standalone chat",
+			parent: "root",
+			pathText: "root/sess-standalone-archived/",
+			archived: 1,
+			archivedAt: nowMs - 20_000,
+		});
+
+		const sessionCoordinators = new Map<string, string>([["sess-coord-notes-only", "coord-1"]]);
+		const meta: ServerMetadata = {
+			...base,
+			workspaces,
+			sessionCoordinators,
+		};
+
+		assert.equal(isWorkspaceArchived(workspaces.get("sess-coord-main")), false);
+		assert.equal(isWorkspaceArchived(workspaces.get("sess-coord-archived-1")), true);
+		assert.equal(isWorkspaceArchived(workspaces.get("sess-coord-archived-2")), true);
+
+		const sessions: SessionTurns[] = [
+			{
+				sessionId: "sess-coord-main",
+				turns: [makeTurn({ ts: nowMs - 1000, provider: "google", model: "gemini-4-neon", totalCost: 10.0 })],
+			},
+			{
+				sessionId: "sess-coord-archived-1",
+				turns: [makeTurn({ ts: nowMs - 2000, provider: "anthropic", model: "claude-sonnet-4-5", totalCost: 15.0 })],
+			},
+			{
+				sessionId: "sess-coord-archived-2",
+				turns: [
+					makeTurn({ ts: nowMs - 12 * DAY_MS, provider: "openai-codex", model: "gpt-5.3-codex", totalCost: 7.5 }),
+				],
+			},
+			{
+				// Missing from workspaces table, but present in coordinator notes fallback.
+				sessionId: "sess-coord-notes-only",
+				turns: [makeTurn({ ts: nowMs - 3000, provider: "google", model: "gemini-4-neon", totalCost: 4.5 })],
+			},
+			{
+				sessionId: "sess-standalone-archived",
+				turns: [makeTurn({ ts: nowMs - 4000, provider: "anthropic", model: "claude-sonnet-4-5", totalCost: 3.0 })],
+			},
+		];
+
+		// 7d window includes active main (10) + archived-1 (15) + notes-only (4.5) + standalone-archived (3) = 32.5.
+		const w7 = aggregateWindow(sessions, meta, "7d", nowMs, 0);
+		assert.equal(w7.totals.totalCost, 32.5);
+		assert.equal(w7.totals.sessions, 4);
+		assert.equal(
+			w7.byWorkspace.find((w) => w.id === "__unassigned__"),
+			undefined,
+		);
+
+		const coord7 = w7.byWorkspace.find((w) => w.id === "coord-1");
+		assert.ok(coord7);
+		assert.equal(coord7.totalCost, 29.5);
+		assert.equal(coord7.sessionCount, 3);
+		assert.equal(coord7.archivedSessionCount, 1);
+		assert.equal(coord7.archivedCost, 15.0);
+		assert.equal(coord7.archived, false);
+
+		const standalone7 = w7.byWorkspace.find((w) => w.id === "sess-standalone-archived");
+		assert.ok(standalone7);
+		assert.equal(standalone7.totalCost, 3.0);
+		assert.equal(standalone7.archived, true);
+		assert.equal(standalone7.archivedSessionCount, 1);
+		assert.equal(standalone7.archivedCost, 3.0);
+
+		// 30d & all-time include archived-2 (12 days ago, +7.5) under coord-1 as well -> total 40.0, coord 37.0.
+		const w30 = aggregateWindow(sessions, meta, "30d", nowMs, 0);
+		assert.equal(w30.totals.totalCost, 40.0);
+		assert.equal(w30.byProvider.find((p) => p.id === "openai-codex")?.totalCost, 7.5);
+		assert.equal(w30.byModel.find((m) => m.id === "openai-codex/gpt-5.3-codex")?.totalCost, 7.5);
+
+		const coord30 = w30.byWorkspace.find((w) => w.id === "coord-1");
+		assert.ok(coord30);
+		assert.equal(coord30.totalCost, 37.0);
+		assert.equal(coord30.sessionCount, 4);
+		assert.equal(coord30.archivedSessionCount, 2);
+		assert.equal(coord30.archivedCost, 22.5);
+
+		const wAll = aggregateWindow(sessions, meta, "all", nowMs, 0);
+		assert.equal(wAll.totals.totalCost, 40.0);
+		assert.equal(wAll.byWorkspace.find((w) => w.id === "coord-1")?.totalCost, 37.0);
+	});
+
 	it("buckets timestamps using the requested timezone offset", () => {
 		// 2026-12-29T03:00:00Z is Dec 29 in UTC (offset 0), but Dec 28 19:00 in PST (offset +480).
 		const ts = Date.parse("2026-12-29T03:00:00Z");
@@ -398,6 +510,135 @@ describe("SQLite worker parsing & caching", () => {
 			// Force refresh bypasses cache.
 			const forced = agg.snapshot({ nowMs, tzOffsetMinutes: 0, forceRefresh: true });
 			assert.equal(forced.cachedWorkerCount, 0);
+		} finally {
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	it("reads archived child sessions and coordinator notes from server/store.sqlite", () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "anw-spend-archived-test-"));
+		try {
+			const nowMs = Date.parse("2026-12-29T18:00:00Z");
+			const serverDbPath = path.join(tmpDir, "server", "store.sqlite");
+			fs.mkdirSync(path.dirname(serverDbPath), { recursive: true });
+
+			const sdb = new DatabaseSync(serverDbPath);
+			try {
+				sdb.exec(`
+					CREATE TABLE "pi.things.store:pi.things.workspaces" (
+						workspace TEXT PRIMARY KEY,
+						kind TEXT NOT NULL,
+						name TEXT NOT NULL,
+						parent TEXT NOT NULL,
+						pathText TEXT NOT NULL,
+						archived INTEGER NOT NULL DEFAULT 0,
+						archivedAt INTEGER NOT NULL DEFAULT 0
+					);
+					CREATE TABLE "anw.coordinators.store:anw.coordinators.workspaces" (
+						coordinator TEXT PRIMARY KEY,
+						place TEXT NOT NULL,
+						goal TEXT NOT NULL,
+						session TEXT NOT NULL
+					);
+					CREATE TABLE "anw.coordinators.store:anw.coordinators.notes" (
+						coordinator TEXT NOT NULL,
+						session TEXT NOT NULL,
+						PRIMARY KEY (coordinator, session)
+					);
+				`);
+				const insertWs = sdb.prepare(
+					`INSERT INTO "pi.things.store:pi.things.workspaces" (workspace, kind, name, parent, pathText, archived, archivedAt) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				);
+				insertWs.run("root", "pi.things.pi", "Root", "", "root/", 0, 0);
+				insertWs.run(
+					"coord-place",
+					"anw.coordinators.workspace",
+					"Pi Roam Setup",
+					"root",
+					"root/coord-place/",
+					0,
+					0,
+				);
+				insertWs.run(
+					"sess-active",
+					"pi.sessions.session",
+					"Active thread",
+					"coord-place",
+					"root/coord-place/sess-active/",
+					0,
+					0,
+				);
+				insertWs.run(
+					"sess-archived",
+					"pi.sessions.session",
+					"Archived thread",
+					"coord-place",
+					"root/coord-place/sess-archived/",
+					1,
+					nowMs - 1000,
+				);
+
+				sdb.prepare(
+					`INSERT INTO "anw.coordinators.store:anw.coordinators.workspaces" (coordinator, place, goal, session) VALUES (?, ?, ?, ?)`,
+				).run("coord-id", "coord-place", "Ship Spend", "sess-active");
+				sdb.prepare(
+					`INSERT INTO "anw.coordinators.store:anw.coordinators.notes" (coordinator, session) VALUES (?, ?)`,
+				).run("coord-id", "sess-archived");
+				sdb.prepare(
+					`INSERT INTO "anw.coordinators.store:anw.coordinators.notes" (coordinator, session) VALUES (?, ?)`,
+				).run("coord-id", "sess-note-only");
+			} finally {
+				sdb.close();
+			}
+
+			createSyntheticWorkerDb(path.join(tmpDir, "workers", "sess-active", "store.sqlite"), [
+				{
+					provider: "google",
+					model: "gemini-4-neon",
+					timestamp: nowMs - 2000,
+					inputCost: 1,
+					outputCost: 1,
+					totalCost: 2,
+				},
+			]);
+			createSyntheticWorkerDb(path.join(tmpDir, "workers", "sess-archived", "store.sqlite"), [
+				{
+					provider: "anthropic",
+					model: "claude-sonnet-4-5",
+					timestamp: nowMs - 3000,
+					inputCost: 3,
+					outputCost: 2,
+					totalCost: 5,
+				},
+			]);
+			createSyntheticWorkerDb(path.join(tmpDir, "workers", "sess-note-only", "store.sqlite"), [
+				{
+					provider: "google",
+					model: "gemini-4-neon",
+					timestamp: nowMs - 4000,
+					inputCost: 1,
+					outputCost: 2,
+					totalCost: 3,
+				},
+			]);
+
+			const meta = readServerMetadata(serverDbPath);
+			assert.equal(meta.sessionCoordinators?.get("sess-archived"), "coord-place");
+			assert.equal(meta.sessionCoordinators?.get("sess-note-only"), "coord-place");
+
+			const agg = new SpendAggregator(tmpDir);
+			const snap = agg.snapshot({ nowMs, tzOffsetMinutes: 0 });
+			assert.equal(snap.workerCount, 3);
+			assert.equal(snap.windows.all.totals.totalCost, 10);
+			assert.equal(snap.windows.all.byWorkspace.length, 1);
+
+			const coord = snap.windows.all.byWorkspace[0];
+			assert.equal(coord?.id, "coord-place");
+			assert.equal(coord?.kind, "coordinator");
+			assert.equal(coord?.sessionCount, 3);
+			assert.equal(coord?.archivedSessionCount, 1);
+			assert.equal(coord?.archivedCost, 5);
+			assert.equal(coord?.totalCost, 10);
 		} finally {
 			fs.rmSync(tmpDir, { recursive: true, force: true });
 		}

@@ -472,11 +472,19 @@ function WorkspaceCard({ workspaces }: { readonly workspaces: readonly Workspace
 					const metaParts: string[] = [];
 					if (ws.parentName) metaParts.push(ws.parentName);
 					if (ws.goal) metaParts.push(ws.goal);
+					const sessionLabel = `${ws.sessionCount} ${ws.sessionCount === 1 ? t("session") : t("sessions")}`;
 					metaParts.push(
-						`${ws.sessionCount} ${ws.sessionCount === 1 ? t("session") : t("sessions")}`,
+						ws.archivedSessionCount > 0 && ws.kind !== "session"
+							? `${sessionLabel} (${ws.archivedSessionCount} ${t("archivedLabel")})`
+							: sessionLabel,
 						`${ws.turns.toLocaleString()} ${ws.turns === 1 ? t("turn") : t("turns")}`,
 					);
 					if (ws.topProvider) metaParts.push(ws.topProvider);
+
+					const archivedTooltip =
+						ws.archivedSessionCount > 0 && ws.kind !== "session"
+							? `Includes ${ws.archivedSessionCount} ${t("archivedLabel")} (${formatUsd(ws.archivedCost)})`
+							: undefined;
 
 					return (
 						<div key={ws.id} className="anw-spend__ws-row">
@@ -486,8 +494,15 @@ function WorkspaceCard({ workspaces }: { readonly workspaces: readonly Workspace
 									<span className="anw-spend__pill" data-kind={ws.kind}>
 										{t(badgeKeyForKind(ws.kind))}
 									</span>
+									{ws.archived ? (
+										<span className="anw-spend__pill" data-kind="archived">
+											{t("archivedBadge")}
+										</span>
+									) : null}
 								</div>
-								<span className="anw-spend__ws-sub">{metaParts.join(" · ")}</span>
+								<span className="anw-spend__ws-sub" title={archivedTooltip}>
+									{metaParts.join(" · ")}
+								</span>
 							</div>
 
 							<div className="anw-spend__ws-bar">

@@ -429,6 +429,12 @@
 	background: color-mix(in srgb, #14b8a6 13%, transparent);
 }
 
+.anw-spend__pill[data-kind="archived"] {
+	color: var(--spend-muted);
+	background: transparent;
+	border: 1px solid var(--spend-hairline);
+}
+
 /* Workspace rollup table */
 .anw-spend__ws-list {
 	display: flex;

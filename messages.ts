@@ -30,6 +30,8 @@ export const messages = spendPlugin.messages({
 		workspaceBadge: "Workspace",
 		sessionBadge: "Session",
 		otherBadge: "Unassigned",
+		archivedBadge: "Archived",
+		archivedLabel: "archived",
 		inputLabel: "Input",
 		outputLabel: "Output",
 		cacheReadLabel: "Cache read",
