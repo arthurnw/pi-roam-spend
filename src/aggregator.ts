@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
@@ -121,6 +122,15 @@ function statFile(filePath: string): { mtimeMs: number; size: number } | null {
 	}
 }
 
+async function statFileAsync(filePath: string): Promise<{ mtimeMs: number; size: number } | null> {
+	try {
+		const s = await fsp.stat(filePath);
+		return { mtimeMs: s.mtimeMs, size: s.size };
+	} catch {
+		return null;
+	}
+}
+
 function readFileStamp(dbPath: string): FileStamp | null {
 	const dbStat = statFile(dbPath);
 	if (dbStat === null) return null;
@@ -131,6 +141,22 @@ function readFileStamp(dbPath: string): FileStamp | null {
 		walMtimeMs: walStat?.mtimeMs ?? 0,
 		walSize: walStat?.size ?? 0,
 	};
+}
+
+async function readFileStampAsync(dbPath: string): Promise<FileStamp | null> {
+	const dbStat = await statFileAsync(dbPath);
+	if (dbStat === null) return null;
+	const walStat = await statFileAsync(`${dbPath}-wal`);
+	return {
+		dbMtimeMs: dbStat.mtimeMs,
+		dbSize: dbStat.size,
+		walMtimeMs: walStat?.mtimeMs ?? 0,
+		walSize: walStat?.size ?? 0,
+	};
+}
+
+function yieldEventLoop(): Promise<void> {
+	return new Promise((resolve) => setImmediate(resolve));
 }
 
 function sameStamp(a: FileStamp, b: FileStamp): boolean {
@@ -1088,10 +1114,99 @@ export class SpendAggregator {
 		};
 	}
 
+	/**
+	 * Non-blocking variant of `snapshot()` for server RPC handlers: uses async filesystem calls
+	 * and yields periodically between uncached SQLite parses so large worker counts don't stall
+	 * the Node.js event loop.
+	 */
+	async snapshotAsync(
+		options: { readonly nowMs?: number; readonly tzOffsetMinutes?: number; readonly forceRefresh?: boolean } = {},
+	): Promise<SpendSnapshot> {
+		const nowMs = options.nowMs ?? Date.now();
+		const tzOffsetMinutes = options.tzOffsetMinutes ?? new Date(nowMs).getTimezoneOffset();
+		const forceRefresh = options.forceRefresh ?? false;
+
+		const meta = await this.#loadServerMetadataAsync(forceRefresh);
+		const workersDir = path.join(this.#dataDir, "workers");
+
+		let entries: string[] = [];
+		try {
+			entries = await fsp.readdir(workersDir);
+		} catch {
+			entries = [];
+		}
+
+		const presentIds = new Set<string>();
+		const sessions: SessionTurns[] = [];
+		let cachedWorkerCount = 0;
+		let parsedSinceYield = 0;
+
+		for (const sessionId of entries) {
+			const dbPath = path.join(workersDir, sessionId, "store.sqlite");
+			const stamp = await readFileStampAsync(dbPath);
+			if (stamp === null) continue;
+			presentIds.add(sessionId);
+
+			const cached = this.#workerCache.get(sessionId);
+			if (!forceRefresh && cached && sameStamp(cached.stamp, stamp)) {
+				cachedWorkerCount += 1;
+				sessions.push({ sessionId, turns: cached.turns });
+				continue;
+			}
+
+			const turns = parseWorkerDatabase(dbPath, stamp.dbMtimeMs);
+			this.#workerCache.set(sessionId, { stamp, turns });
+			sessions.push({ sessionId, turns });
+
+			parsedSinceYield += 1;
+			if (parsedSinceYield >= 4) {
+				parsedSinceYield = 0;
+				await yieldEventLoop();
+			}
+		}
+
+		// Evict deleted workers from cache.
+		for (const id of this.#workerCache.keys()) {
+			if (!presentIds.has(id)) this.#workerCache.delete(id);
+		}
+
+		return {
+			generatedAt: nowMs,
+			workerCount: sessions.length,
+			cachedWorkerCount,
+			windows: {
+				"7d": aggregateWindow(sessions, meta, "7d", nowMs, tzOffsetMinutes),
+				"30d": aggregateWindow(sessions, meta, "30d", nowMs, tzOffsetMinutes),
+				all: aggregateWindow(sessions, meta, "all", nowMs, tzOffsetMinutes),
+			},
+		};
+	}
+
 	#loadServerMetadata(forceRefresh: boolean): ServerMetadata {
 		const serverDbPath = path.join(this.#dataDir, "server", "store.sqlite");
 		const stamp = readFileStamp(serverDbPath);
 		if (stamp === null) {
+			this.#serverMetaCache = null;
+			return {
+				providerNames: new Map(),
+				workspaces: new Map(),
+				coordinators: new Map(),
+				sessionCoordinators: new Map(),
+			};
+		}
+		if (!forceRefresh && this.#serverMetaCache && sameStamp(this.#serverMetaCache.stamp, stamp)) {
+			return this.#serverMetaCache.data;
+		}
+		const data = readServerMetadata(serverDbPath);
+		this.#serverMetaCache = { stamp, data };
+		return data;
+	}
+
+	async #loadServerMetadataAsync(forceRefresh: boolean): Promise<ServerMetadata> {
+		const serverDbPath = path.join(this.#dataDir, "server", "store.sqlite");
+		const stamp = await readFileStampAsync(serverDbPath);
+		if (stamp === null) {
+			this.#serverMetaCache = null;
 			return {
 				providerNames: new Map(),
 				workspaces: new Map(),

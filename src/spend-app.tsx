@@ -1,5 +1,5 @@
 import { RefreshIcon, useAction, useHost, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	type DailySpendPoint,
 	type ModelSpend,
@@ -88,7 +88,6 @@ export function SpendAppView() {
 	const [loading, setLoading] = useState(true);
 	const [refreshing, setRefreshing] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [hoveredDay, setHoveredDay] = useState<DailySpendPoint | null>(null);
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -135,25 +134,6 @@ export function SpendAppView() {
 
 	const active = snapshot?.windows[windowKey] ?? null;
 
-	const providerNameById = useMemo(() => {
-		const map = new Map<string, string>();
-		if (active) {
-			for (const p of active.byProvider) {
-				map.set(p.id, p.name);
-			}
-		}
-		return map;
-	}, [active]);
-
-	const maxDailyCost = useMemo(() => {
-		if (!active) return 0;
-		let max = 0;
-		for (const d of active.daily) {
-			if (d.totalCost > max) max = d.totalCost;
-		}
-		return max;
-	}, [active]);
-
 	const kpis: ReadonlyArray<{ key: SpendWindowKey; label: string }> = [
 		{ key: "7d", label: t("window7d") },
 		{ key: "30d", label: t("window30d") },
@@ -181,10 +161,7 @@ export function SpendAppView() {
 								aria-selected={windowKey === "7d"}
 								data-active={windowKey === "7d"}
 								className="anw-spend__seg-btn"
-								onClick={() => {
-									setWindowKey("7d");
-									setHoveredDay(null);
-								}}
+								onClick={() => setWindowKey("7d")}
 							>
 								{t("short7d")}
 							</button>
@@ -194,10 +171,7 @@ export function SpendAppView() {
 								aria-selected={windowKey === "30d"}
 								data-active={windowKey === "30d"}
 								className="anw-spend__seg-btn"
-								onClick={() => {
-									setWindowKey("30d");
-									setHoveredDay(null);
-								}}
+								onClick={() => setWindowKey("30d")}
 							>
 								{t("short30d")}
 							</button>
@@ -207,10 +181,7 @@ export function SpendAppView() {
 								aria-selected={windowKey === "all"}
 								data-active={windowKey === "all"}
 								className="anw-spend__seg-btn"
-								onClick={() => {
-									setWindowKey("all");
-									setHoveredDay(null);
-								}}
+								onClick={() => setWindowKey("all")}
 							>
 								{t("shortAll")}
 							</button>
@@ -253,10 +224,7 @@ export function SpendAppView() {
 										type="button"
 										className="anw-spend__kpi"
 										data-active={isCurrent}
-										onClick={() => {
-											setWindowKey(key);
-											setHoveredDay(null);
-										}}
+										onClick={() => setWindowKey(key)}
 									>
 										<span className="anw-spend__kpi-label">{label}</span>
 										<span className="anw-spend__kpi-value">{formatUsd(w.totals.totalCost)}</span>
@@ -276,86 +244,7 @@ export function SpendAppView() {
 							</section>
 						) : (
 							<>
-								<section className="anw-spend__card" aria-label={t("dailySpend")}>
-									<div className="anw-spend__card-head">
-										<h2 className="anw-spend__card-title">{t("dailySpend")}</h2>
-										<div className="anw-spend__legend">
-											{active.byProvider.map((prov) => (
-												<span key={prov.id} className="anw-spend__legend-item">
-													<span
-														className="anw-spend__dot"
-														style={{ background: colorForProvider(prov.id) }}
-													/>
-													<span>{prov.name}</span>
-												</span>
-											))}
-										</div>
-									</div>
-
-									<div className="anw-spend__chart-wrap">
-										<div className="anw-spend__chart-area">
-											{active.daily.map((day) => {
-												const pct = maxDailyCost > 0 ? (day.totalCost / maxDailyCost) * 100 : 0;
-												const summaryLabel = `${day.label}: ${formatUsd(day.totalCost)} (${day.turns} ${day.turns === 1 ? t("turn") : t("turns")})`;
-												return (
-													<button
-														key={day.date}
-														type="button"
-														className="anw-spend__bar-col"
-														title={summaryLabel}
-														aria-label={summaryLabel}
-														onMouseEnter={() => setHoveredDay(day)}
-														onMouseLeave={() => setHoveredDay(null)}
-														onFocus={() => setHoveredDay(day)}
-														onBlur={() => setHoveredDay(null)}
-													>
-														{day.totalCost > 0 ? (
-															<div
-																className="anw-spend__bar-stack"
-																style={{ height: `${Math.max(pct, 3)}%` }}
-															>
-																{day.byProvider.map(({ providerId, cost }) => (
-																	<div
-																		key={providerId}
-																		className="anw-spend__bar-seg"
-																		style={{
-																			height: `${(cost / day.totalCost) * 100}%`,
-																			background: colorForProvider(providerId),
-																		}}
-																	/>
-																))}
-															</div>
-														) : (
-															<div className="anw-spend__bar-zero" />
-														)}
-													</button>
-												);
-											})}
-										</div>
-
-										<div className="anw-spend__chart-axis">
-											<span>{active.daily[0]?.label ?? ""}</span>
-											{hoveredDay ? (
-												<span className="anw-spend__chart-hover">
-													<strong>{hoveredDay.label}</strong> · {formatUsd(hoveredDay.totalCost)} ·{" "}
-													{hoveredDay.turns.toLocaleString()}{" "}
-													{hoveredDay.turns === 1 ? t("turn") : t("turns")}
-													{hoveredDay.byProvider.length > 1
-														? ` (${hoveredDay.byProvider
-																.map(
-																	({ providerId, cost }) =>
-																		`${providerNameById.get(providerId) ?? providerId} ${formatUsd(cost)}`,
-																)
-																.join(" · ")})`
-														: ""}
-												</span>
-											) : (
-												<span>{maxDailyCost > 0 ? `Peak ${formatUsd(maxDailyCost)}/day` : ""}</span>
-											)}
-											<span>{active.daily[active.daily.length - 1]?.label ?? ""}</span>
-										</div>
-									</div>
-								</section>
+								<DailySpendChart byProvider={active.byProvider} daily={active.daily} windowKey={windowKey} />
 
 								<div className="anw-spend__grid">
 									<ProviderCard providers={active.byProvider} />
@@ -372,7 +261,118 @@ export function SpendAppView() {
 	);
 }
 
-function ProviderCard({ providers }: { readonly providers: readonly ProviderSpend[] }) {
+const DailySpendChart = memo(function DailySpendChart({
+	byProvider,
+	daily,
+	windowKey,
+}: {
+	readonly byProvider: readonly ProviderSpend[];
+	readonly daily: readonly DailySpendPoint[];
+	readonly windowKey: SpendWindowKey;
+}) {
+	const { t } = useMessages(messages);
+	const [hoveredDay, setHoveredDay] = useState<DailySpendPoint | null>(null);
+
+	// Reset hovered day when switching timeframe windows.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset hover when timeframe changes
+	useEffect(() => {
+		setHoveredDay(null);
+	}, [windowKey]);
+
+	const providerNameById = useMemo(() => {
+		const map = new Map<string, string>();
+		for (const p of byProvider) {
+			map.set(p.id, p.name);
+		}
+		return map;
+	}, [byProvider]);
+
+	const maxDailyCost = useMemo(() => {
+		let max = 0;
+		for (const d of daily) {
+			if (d.totalCost > max) max = d.totalCost;
+		}
+		return max;
+	}, [daily]);
+
+	return (
+		<section className="anw-spend__card" aria-label={t("dailySpend")}>
+			<div className="anw-spend__card-head">
+				<h2 className="anw-spend__card-title">{t("dailySpend")}</h2>
+				<div className="anw-spend__legend">
+					{byProvider.map((prov) => (
+						<span key={prov.id} className="anw-spend__legend-item">
+							<span className="anw-spend__dot" style={{ background: colorForProvider(prov.id) }} />
+							<span>{prov.name}</span>
+						</span>
+					))}
+				</div>
+			</div>
+
+			<div className="anw-spend__chart-wrap">
+				<div className="anw-spend__chart-area">
+					{daily.map((day) => {
+						const pct = maxDailyCost > 0 ? (day.totalCost / maxDailyCost) * 100 : 0;
+						const summaryLabel = `${day.label}: ${formatUsd(day.totalCost)} (${day.turns} ${day.turns === 1 ? t("turn") : t("turns")})`;
+						return (
+							<button
+								key={day.date}
+								type="button"
+								className="anw-spend__bar-col"
+								title={summaryLabel}
+								aria-label={summaryLabel}
+								onMouseEnter={() => setHoveredDay(day)}
+								onMouseLeave={() => setHoveredDay(null)}
+								onFocus={() => setHoveredDay(day)}
+								onBlur={() => setHoveredDay(null)}
+							>
+								{day.totalCost > 0 ? (
+									<div className="anw-spend__bar-stack" style={{ height: `${Math.max(pct, 3)}%` }}>
+										{day.byProvider.map(({ providerId, cost }) => (
+											<div
+												key={providerId}
+												className="anw-spend__bar-seg"
+												style={{
+													height: `${(cost / day.totalCost) * 100}%`,
+													background: colorForProvider(providerId),
+												}}
+											/>
+										))}
+									</div>
+								) : (
+									<div className="anw-spend__bar-zero" />
+								)}
+							</button>
+						);
+					})}
+				</div>
+
+				<div className="anw-spend__chart-axis">
+					<span>{daily[0]?.label ?? ""}</span>
+					{hoveredDay ? (
+						<span className="anw-spend__chart-hover">
+							<strong>{hoveredDay.label}</strong> · {formatUsd(hoveredDay.totalCost)} ·{" "}
+							{hoveredDay.turns.toLocaleString()} {hoveredDay.turns === 1 ? t("turn") : t("turns")}
+							{hoveredDay.byProvider.length > 1
+								? ` (${hoveredDay.byProvider
+										.map(
+											({ providerId, cost }) =>
+												`${providerNameById.get(providerId) ?? providerId} ${formatUsd(cost)}`,
+										)
+										.join(" · ")})`
+								: ""}
+						</span>
+					) : (
+						<span>{maxDailyCost > 0 ? `Peak ${formatUsd(maxDailyCost)}/day` : ""}</span>
+					)}
+					<span>{daily[daily.length - 1]?.label ?? ""}</span>
+				</div>
+			</div>
+		</section>
+	);
+});
+
+const ProviderCard = memo(function ProviderCard({ providers }: { readonly providers: readonly ProviderSpend[] }) {
 	const { t } = useMessages(messages);
 	return (
 		<section className="anw-spend__card" aria-label={t("byProvider")}>
@@ -417,9 +417,9 @@ function ProviderCard({ providers }: { readonly providers: readonly ProviderSpen
 			</div>
 		</section>
 	);
-}
+});
 
-function ModelCard({ models }: { readonly models: readonly ModelSpend[] }) {
+const ModelCard = memo(function ModelCard({ models }: { readonly models: readonly ModelSpend[] }) {
 	const { t } = useMessages(messages);
 	return (
 		<section className="anw-spend__card" aria-label={t("byModel")}>
@@ -458,9 +458,9 @@ function ModelCard({ models }: { readonly models: readonly ModelSpend[] }) {
 			</div>
 		</section>
 	);
-}
+});
 
-function WorkspaceCard({ workspaces }: { readonly workspaces: readonly WorkspaceSpend[] }) {
+const WorkspaceCard = memo(function WorkspaceCard({ workspaces }: { readonly workspaces: readonly WorkspaceSpend[] }) {
 	const { t } = useMessages(messages);
 	return (
 		<section className="anw-spend__card" aria-label={t("byWorkspace")}>
@@ -525,4 +525,4 @@ function WorkspaceCard({ workspaces }: { readonly workspaces: readonly Workspace
 			</div>
 		</section>
 	);
-}
+});

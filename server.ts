@@ -8,7 +8,7 @@ import {
 	type Watchable,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
-import { SpendService } from "./contract.ts";
+import { SpendService, type SpendSnapshot } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { SpendAggregator } from "./src/aggregator.ts";
 
@@ -24,6 +24,7 @@ function admitSpend(
 
 export default defineFacet((host) => {
 	const aggregators = new Map<string, SpendAggregator>();
+	const inFlight = new Map<string, Promise<SpendSnapshot>>();
 
 	function getAggregator(dataDir: string): SpendAggregator {
 		let agg = aggregators.get(dataDir);
@@ -40,11 +41,22 @@ export default defineFacet((host) => {
 			const runtime = objSelf.registry(ServerRuntime);
 			return {
 				snapshot: async ({ tzOffsetMinutes, forceRefresh }) => {
-					const agg = getAggregator(runtime.value.dataDir);
-					return agg.snapshot({
-						...(tzOffsetMinutes !== undefined ? { tzOffsetMinutes } : {}),
-						...(forceRefresh !== undefined ? { forceRefresh } : {}),
-					});
+					const dataDir = runtime.value.dataDir;
+					const key = `${dataDir}|${tzOffsetMinutes ?? ""}|${forceRefresh ? "1" : "0"}`;
+					const existing = inFlight.get(key);
+					if (existing) return existing;
+
+					const agg = getAggregator(dataDir);
+					const promise = agg
+						.snapshotAsync({
+							...(tzOffsetMinutes !== undefined ? { tzOffsetMinutes } : {}),
+							...(forceRefresh !== undefined ? { forceRefresh } : {}),
+						})
+						.finally(() => {
+							if (inFlight.get(key) === promise) inFlight.delete(key);
+						});
+					inFlight.set(key, promise);
+					return promise;
 				},
 			};
 		},

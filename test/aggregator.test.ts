@@ -643,4 +643,41 @@ describe("SQLite worker parsing & caching", () => {
 			fs.rmSync(tmpDir, { recursive: true, force: true });
 		}
 	});
+
+	it("snapshotAsync scans workers without blocking, caches unchanged DBs, and evicts deleted workers", async () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "spend-async-test-"));
+		try {
+			const nowMs = Date.UTC(2026, 3, 21, 18, 0, 0);
+			for (let i = 0; i < 6; i++) {
+				createSyntheticWorkerDb(path.join(tmpDir, "workers", `sess-${i}`, "store.sqlite"), [
+					{
+						provider: "anthropic",
+						model: "claude-sonnet-4-5",
+						timestamp: nowMs - i * 1000,
+						inputCost: 0.5,
+						outputCost: 0.5,
+						totalCost: 1,
+					},
+				]);
+			}
+
+			const agg = new SpendAggregator(tmpDir);
+			const first = await agg.snapshotAsync({ nowMs, tzOffsetMinutes: 0 });
+			assert.equal(first.workerCount, 6);
+			assert.equal(first.cachedWorkerCount, 0);
+			assert.equal(first.windows.all.totals.totalCost, 6);
+
+			const second = await agg.snapshotAsync({ nowMs, tzOffsetMinutes: 0 });
+			assert.equal(second.workerCount, 6);
+			assert.equal(second.cachedWorkerCount, 6);
+
+			fs.rmSync(path.join(tmpDir, "workers", "sess-0"), { recursive: true, force: true });
+			const third = await agg.snapshotAsync({ nowMs, tzOffsetMinutes: 0 });
+			assert.equal(third.workerCount, 5);
+			assert.equal(third.cachedWorkerCount, 5);
+			assert.equal(third.windows.all.totals.totalCost, 5);
+		} finally {
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
 });
