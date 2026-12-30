@@ -25,7 +25,7 @@ export type SpendWindowKey = Static<typeof SpendWindowKeySchema>;
 export const WorkspaceGroupKindSchema = oneOf("coordinator", "project", "workspace", "session", "other");
 export type WorkspaceGroupKind = Static<typeof WorkspaceGroupKindSchema>;
 
-export const CostTotalsSchema = obj({
+const COST_METRICS_FIELDS = {
 	totalCost: num(),
 	inputCost: num(),
 	outputCost: num(),
@@ -36,6 +36,10 @@ export const CostTotalsSchema = obj({
 	cacheReadTokens: num(),
 	cacheWriteTokens: num(),
 	turns: int(),
+};
+
+export const CostTotalsSchema = obj({
+	...COST_METRICS_FIELDS,
 	sessions: int(),
 });
 export type CostTotals = Static<typeof CostTotalsSchema>;
@@ -43,16 +47,7 @@ export type CostTotals = Static<typeof CostTotalsSchema>;
 export const ProviderSpendSchema = obj({
 	id: str(),
 	name: str(),
-	totalCost: num(),
-	inputCost: num(),
-	outputCost: num(),
-	cacheReadCost: num(),
-	cacheWriteCost: num(),
-	inputTokens: num(),
-	outputTokens: num(),
-	cacheReadTokens: num(),
-	cacheWriteTokens: num(),
-	turns: int(),
+	...COST_METRICS_FIELDS,
 	share: num(),
 });
 export type ProviderSpend = Static<typeof ProviderSpendSchema>;
@@ -62,16 +57,7 @@ export const ModelSpendSchema = obj({
 	providerId: str(),
 	providerName: str(),
 	model: str(),
-	totalCost: num(),
-	inputCost: num(),
-	outputCost: num(),
-	cacheReadCost: num(),
-	cacheWriteCost: num(),
-	inputTokens: num(),
-	outputTokens: num(),
-	cacheReadTokens: num(),
-	cacheWriteTokens: num(),
-	turns: int(),
+	...COST_METRICS_FIELDS,
 	share: num(),
 });
 export type ModelSpend = Static<typeof ModelSpendSchema>;

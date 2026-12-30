@@ -77,6 +77,17 @@ function badgeKeyForKind(kind: WorkspaceGroupKind) {
 	}
 }
 
+const WINDOW_OPTIONS = [
+	{ key: "7d", shortKey: "short7d", fullKey: "window7d" },
+	{ key: "30d", shortKey: "short30d", fullKey: "window30d" },
+	{ key: "all", shortKey: "shortAll", fullKey: "windowAll" },
+] as const;
+
+type SpendLoadState =
+	| { readonly status: "loading" }
+	| { readonly status: "error"; readonly message: string }
+	| { readonly status: "ready"; readonly snapshot: SpendSnapshot; readonly refreshing: boolean };
+
 export function SpendAppView() {
 	const host = useHost();
 	const { t } = useMessages(messages);
@@ -84,10 +95,7 @@ export function SpendAppView() {
 	const mountedRef = useRef(true);
 
 	const [windowKey, setWindowKey] = useState<SpendWindowKey>("7d");
-	const [snapshot, setSnapshot] = useState<SpendSnapshot | null>(null);
-	const [loading, setLoading] = useState(true);
-	const [refreshing, setRefreshing] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [loadState, setLoadState] = useState<SpendLoadState>({ status: "loading" });
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -98,9 +106,7 @@ export function SpendAppView() {
 
 	const loadSnapshot = useCallback(
 		async (forceRefresh: boolean) => {
-			if (forceRefresh) setRefreshing(true);
-			else setLoading(true);
-			setError(null);
+			setLoadState((prev) => (prev.status === "ready" ? { ...prev, refreshing: true } : { status: "loading" }));
 			try {
 				const tzOffsetMinutes = new Date().getTimezoneOffset();
 				const result = await fetchAction.run((ctx) =>
@@ -111,18 +117,21 @@ export function SpendAppView() {
 				);
 				if (!mountedRef.current || result === undefined) return;
 				if (result.kind === "done") {
-					setSnapshot(result.value);
+					setLoadState({ status: "ready", snapshot: result.value, refreshing: false });
 				} else if (result.kind === "failed") {
-					setError(typeof result.error === "string" ? result.error : t("loadFailed"));
+					const message = typeof result.error === "string" ? result.error : t("loadFailed");
+					setLoadState((prev) =>
+						prev.status === "ready" ? { ...prev, refreshing: false } : { status: "error", message },
+					);
+				} else {
+					setLoadState((prev) => (prev.status === "ready" ? { ...prev, refreshing: false } : prev));
 				}
 			} catch (err) {
 				if (!mountedRef.current) return;
-				setError(err instanceof Error ? err.message : t("loadFailed"));
-			} finally {
-				if (mountedRef.current) {
-					setLoading(false);
-					setRefreshing(false);
-				}
+				const message = err instanceof Error ? err.message : t("loadFailed");
+				setLoadState((prev) =>
+					prev.status === "ready" ? { ...prev, refreshing: false } : { status: "error", message },
+				);
 			}
 		},
 		[fetchAction, host, t],
@@ -132,13 +141,10 @@ export function SpendAppView() {
 		void loadSnapshot(false);
 	}, [loadSnapshot]);
 
+	const snapshot = loadState.status === "ready" ? loadState.snapshot : null;
+	const refreshing = loadState.status === "ready" && loadState.refreshing;
+	const loading = loadState.status === "loading";
 	const active = snapshot?.windows[windowKey] ?? null;
-
-	const kpis: ReadonlyArray<{ key: SpendWindowKey; label: string }> = [
-		{ key: "7d", label: t("window7d") },
-		{ key: "30d", label: t("window30d") },
-		{ key: "all", label: t("windowAll") },
-	];
 
 	return (
 		<div className="anw-spend">
@@ -155,36 +161,19 @@ export function SpendAppView() {
 
 					<div className="anw-spend__controls">
 						<div className="anw-spend__segmented" role="tablist" aria-label="Timeframe">
-							<button
-								type="button"
-								role="tab"
-								aria-selected={windowKey === "7d"}
-								data-active={windowKey === "7d"}
-								className="anw-spend__seg-btn"
-								onClick={() => setWindowKey("7d")}
-							>
-								{t("short7d")}
-							</button>
-							<button
-								type="button"
-								role="tab"
-								aria-selected={windowKey === "30d"}
-								data-active={windowKey === "30d"}
-								className="anw-spend__seg-btn"
-								onClick={() => setWindowKey("30d")}
-							>
-								{t("short30d")}
-							</button>
-							<button
-								type="button"
-								role="tab"
-								aria-selected={windowKey === "all"}
-								data-active={windowKey === "all"}
-								className="anw-spend__seg-btn"
-								onClick={() => setWindowKey("all")}
-							>
-								{t("shortAll")}
-							</button>
+							{WINDOW_OPTIONS.map(({ key, shortKey }) => (
+								<button
+									key={key}
+									type="button"
+									role="tab"
+									aria-selected={windowKey === key}
+									data-active={windowKey === key}
+									className="anw-spend__seg-btn"
+									onClick={() => setWindowKey(key)}
+								>
+									{t(shortKey)}
+								</button>
+							))}
 						</div>
 
 						<button
@@ -200,22 +189,22 @@ export function SpendAppView() {
 					</div>
 				</header>
 
-				{error && !snapshot ? (
+				{loadState.status === "error" ? (
 					<section className="anw-spend__state">
 						<p className="anw-spend__state-title">{t("loadFailed")}</p>
-						<p className="anw-spend__state-body">{error}</p>
+						<p className="anw-spend__state-body">{loadState.message}</p>
 						<button type="button" className="anw-spend__refresh" onClick={() => void loadSnapshot(true)}>
 							{t("retry")}
 						</button>
 					</section>
-				) : loading && !snapshot ? (
+				) : loadState.status === "loading" ? (
 					<section className="anw-spend__state">
 						<p className="anw-spend__state-body">{t("loading")}</p>
 					</section>
 				) : snapshot && active ? (
 					<>
 						<section className="anw-spend__kpis" aria-label="Spend summary">
-							{kpis.map(({ key, label }) => {
+							{WINDOW_OPTIONS.map(({ key, fullKey }) => {
 								const w = snapshot.windows[key];
 								const isCurrent = key === windowKey;
 								return (
@@ -226,7 +215,7 @@ export function SpendAppView() {
 										data-active={isCurrent}
 										onClick={() => setWindowKey(key)}
 									>
-										<span className="anw-spend__kpi-label">{label}</span>
+										<span className="anw-spend__kpi-label">{t(fullKey)}</span>
 										<span className="anw-spend__kpi-value">{formatUsd(w.totals.totalCost)}</span>
 										<span className="anw-spend__kpi-sub">
 											{w.totals.turns.toLocaleString()} {w.totals.turns === 1 ? t("turn") : t("turns")} ·{" "}
