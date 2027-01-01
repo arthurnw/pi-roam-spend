@@ -4,6 +4,11 @@
 	--spend-seg-active-shadow:
 		0 0 0 1px color-mix(in srgb, var(--semantic-color-text-primary, #1b1b18) 7%, transparent), 0 1px 2px
 		color-mix(in srgb, var(--semantic-color-text-primary, #1b1b18) 6%, transparent);
+
+	/* Soft tonal buttons */
+	--spend-btn-tonal-bg: color-mix(in srgb, var(--semantic-color-text-primary, #1b1b18) 5.5%, transparent);
+	--spend-btn-tonal-hover: color-mix(in srgb, var(--semantic-color-text-primary, #1b1b18) 9.5%, transparent);
+	--spend-btn-tonal-sheen: none;
 }
 
 :root[data-color-scheme="dark"] {
@@ -11,6 +16,10 @@
 	--spend-seg-active-bg: color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 12%, transparent);
 	--spend-seg-active-shadow: inset 0 0.5px 0
 		color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 14%, transparent);
+	--spend-btn-tonal-bg: color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 7.5%, transparent);
+	--spend-btn-tonal-hover: color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 12.5%, transparent);
+	--spend-btn-tonal-sheen: inset 0 0.5px 0
+		color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 11%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -19,6 +28,10 @@
 		--spend-seg-active-bg: color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 12%, transparent);
 		--spend-seg-active-shadow: inset 0 0.5px 0
 			color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 14%, transparent);
+		--spend-btn-tonal-bg: color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 7.5%, transparent);
+		--spend-btn-tonal-hover: color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 12.5%, transparent);
+		--spend-btn-tonal-sheen: inset 0 0.5px 0
+			color-mix(in srgb, var(--semantic-color-text-primary, #f4f4f1) 11%, transparent);
 	}
 }
 
@@ -145,24 +158,35 @@
 	gap: 6px;
 	padding: 7px 12px;
 	border-radius: var(--spend-radius-sm);
-	border: 1px solid var(--spend-hairline);
-	background: var(--spend-surface);
+	border: none;
+	background: var(--spend-btn-tonal-bg);
+	box-shadow: var(--spend-btn-tonal-sheen);
 	color: var(--spend-text);
 	font: inherit;
 	font-size: 13px;
 	font-weight: 500;
 	cursor: pointer;
 	transition:
-		background 120ms ease,
-		opacity 120ms ease;
+		background-color 120ms ease,
+		opacity 120ms ease,
+		transform 120ms ease;
 }
 
 .anw-spend__refresh:hover:not(:disabled) {
-	background: var(--spend-surface-raised);
+	background: var(--spend-btn-tonal-hover);
+}
+
+.anw-spend__refresh:active:not(:disabled) {
+	transform: scale(0.98);
+}
+
+.anw-spend__refresh:focus-visible {
+	outline: 2px solid var(--spend-accent);
+	outline-offset: 1px;
 }
 
 .anw-spend__refresh:disabled {
-	opacity: 0.55;
+	opacity: 0.4;
 	cursor: default;
 }
 
